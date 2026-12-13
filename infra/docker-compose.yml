@@ -1,0 +1,95 @@
+# Production stack. Run from this directory:  docker compose --env-file .env.prod up -d
+# Layout: caddy (TLS) -> web (nginx: static + /api proxy) -> api -> mongo. Only caddy publishes ports.
+name: portfolio
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    command: ["mongod", "--auth", "--wiredTigerCacheSizeGB", "0.5"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?set MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set MONGO_ROOT_PASSWORD}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?set MONGO_APP_PASSWORD}
+      MONGO_EXPORTER_PASSWORD: ${MONGO_EXPORTER_PASSWORD:?set MONGO_EXPORTER_PASSWORD}
+    volumes:
+      - mongo_data:/data/db
+      - ./mongo-init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks: [backend]
+    logging: *logging
+
+  api:
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX}/portfolio-api:${TAG:?set TAG}
+    restart: unless-stopped
+    depends_on:
+      mongo: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      MONGO_URI: mongodb://app:${MONGO_APP_PASSWORD}@mongo:27017/portfolio_tracker?authSource=portfolio_tracker
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (32+ random chars)}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+      LIVE_DATA_PROVIDER: ${LIVE_DATA_PROVIDER:-}
+      RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-300}
+      ENABLE_SCHEDULER: "true" # exactly one api instance may run the scheduled jobs
+    deploy:
+      resources: { limits: { memory: 512m } }
+    networks: [backend, app]
+    logging: *logging
+
+  web:
+    image: ${IMAGE_PREFIX}/portfolio-web:${TAG}
+    restart: unless-stopped
+    depends_on: [api]
+    networks: [app]
+    logging: *logging
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [web]
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [app]
+    logging: *logging
+
+  backup:
+    image: mongo:7
+    restart: unless-stopped
+    depends_on:
+      mongo: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    environment:
+      MONGO_URI: mongodb://app:${MONGO_APP_PASSWORD}@mongo:27017/portfolio_tracker?authSource=portfolio_tracker
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - ./backup/backup.sh:/backup.sh:ro
+      - backups:/backups
+      - ./textfile:/textfile
+    networks: [backend]
+    logging: *logging
+
+networks:
+  backend: { name: portfolio_backend, internal: true } # mongo is unreachable from the internet and has no outbound access
+  app: { name: portfolio_app }
+
+volumes:
+  mongo_data:
+  caddy_data:
+  caddy_config:
+  backups:

@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+*.log
+coverage/
+*.jtl
+test-results/
+playwright-report/
+.env.prod
+.last_good_tag
+infra/textfile/*.prom

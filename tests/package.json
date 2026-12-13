@@ -1,0 +1,13 @@
+{
+  "name": "portfolio-tracker-tests",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "e2e": "playwright test",
+    "load:smoke": "k6 run -e PROFILE=smoke load/portfolio.js",
+    "load:baseline": "k6 run -e PROFILE=baseline load/portfolio.js"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
+  }
+}

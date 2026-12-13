@@ -1,0 +1,50 @@
+name: Deploy
+# Pushing a tag like v0.1.0 builds both images, pushes them to GHCR, and deploys that tag to the VM.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag: { description: 'Existing image tag to (re)deploy', required: true }
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}
+
+jobs:
+  build:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}' }
+      - uses: docker/build-push-action@v6
+        with: { context: server, push: true, tags: '${{ env.IMAGE_PREFIX }}/portfolio-api:${{ github.ref_name }}' }
+      - uses: docker/build-push-action@v6
+        with: { context: client, push: true, tags: '${{ env.IMAGE_PREFIX }}/portfolio-web:${{ github.ref_name }}' }
+
+  deploy:
+    needs: [build]
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          echo "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts   # pinned host key; no blind trust-on-first-use
+      - name: Sync infra files (never touches .env.prod)
+        run: |
+          rsync -az --exclude '.env.prod' --exclude '.last_good_tag' --exclude 'textfile/*.prom' \
+            -e "ssh -i ~/.ssh/id_deploy" infra/ "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:/opt/portfolio/infra/"
+      - name: Deploy (auto-rollback on failed health check)
+        run: ssh -i ~/.ssh/id_deploy "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" "cd /opt/portfolio/infra && ./deploy.sh '${TAG}'"

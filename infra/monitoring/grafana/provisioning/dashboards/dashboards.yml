@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: portfolio
+    folder: Portfolio Tracker
+    type: file
+    options: { path: /var/lib/grafana/dashboards }

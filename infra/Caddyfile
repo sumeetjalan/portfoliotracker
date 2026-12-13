@@ -1,0 +1,6 @@
+# Edge proxy: automatic HTTPS (Let's Encrypt) when DOMAIN is a public hostname pointing at this VM.
+# With DOMAIN unset it serves plain HTTP on :80 (fine for a first smoke test, not for real use).
+{$DOMAIN::80} {
+	encode gzip
+	reverse_proxy web:80
+}

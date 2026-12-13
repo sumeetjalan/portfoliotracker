@@ -1,0 +1,86 @@
+# Monitoring stack. Joins the prod stack's networks to scrape the API (/metrics is not exposed publicly) and MongoDB.
+# Grafana and Prometheus bind to 127.0.0.1 only: reach them through an SSH tunnel.
+name: portfolio-monitoring
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  prometheus:
+    image: prom/prometheus:latest
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    ports: ["127.0.0.1:9090:9090"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    networks: [monitoring, app, backend]
+    logging: *logging
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    restart: unless-stopped
+    volumes: [./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro]
+    networks: [monitoring]
+    logging: *logging
+
+  grafana:
+    image: grafana/grafana:latest
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks: [monitoring]
+    logging: *logging
+
+  mongodb-exporter:
+    image: percona/mongodb_exporter:0.40
+    restart: unless-stopped
+    command: ["--compatible-mode", "--collect-all"]
+    environment:
+      MONGODB_URI: mongodb://exporter:${MONGO_EXPORTER_PASSWORD:?set MONGO_EXPORTER_PASSWORD}@mongo:27017/admin
+    networks: [monitoring, backend]
+    logging: *logging
+
+  node-exporter:
+    image: prom/node-exporter:latest
+    restart: unless-stopped
+    command:
+      - --path.rootfs=/host
+      - --collector.textfile.directory=/textfile
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+      - ../textfile:/textfile:ro
+    networks: [monitoring]
+    logging: *logging
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    restart: unless-stopped
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks: [monitoring]
+    logging: *logging
+
+networks:
+  monitoring: {}
+  app: { name: portfolio_app, external: true }
+  backend: { name: portfolio_backend, external: true }
+
+volumes:
+  prometheus_data:
+  grafana_data:
