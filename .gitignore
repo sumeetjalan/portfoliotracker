@@ -9,3 +9,4 @@ playwright-report/
 .env.prod
 .last_good_tag
 infra/textfile/*.prom
+.localdata/
